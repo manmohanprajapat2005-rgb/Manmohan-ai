@@ -23,11 +23,7 @@ import kotlin.concurrent.thread
 
 data class ChatLine(val fromUser: Boolean, val text: String)
 
-/**
- * Process-wide hub:
- * voice input -> Commands -> voice output,
- * plus offline wake word.
- */
+/** Process-wide hub: voice in -> Commands -> voice out, plus offline wake word. */
 object Assistant {
 
     private var inited = false
@@ -51,11 +47,8 @@ object Assistant {
 
     val chat = mutableStateListOf<ChatLine>()
 
-    val orbListeners =
-        CopyOnWriteArrayList<(OrbState) -> Unit>()
-
-    val levelListeners =
-        CopyOnWriteArrayList<(Float) -> Unit>()
+    val orbListeners = CopyOnWriteArrayList<(OrbState) -> Unit>()
+    val levelListeners = CopyOnWriteArrayList<(Float) -> Unit>()
 
     @Volatile
     var wakeEnabled = false
@@ -64,30 +57,20 @@ object Assistant {
     var manualBusy = false
 
     fun init(c: Context) {
-
         if (inited) return
 
         app = c.applicationContext
-
         prefs = Prefs(app)
         store = Store.get(app)
 
         voice = VoiceEngine(app, prefs)
         speech = SpeechInput(app, prefs)
 
-        store.list("chat", 12)
-            .reversed()
-            .forEach {
-                chat.add(
-                    ChatLine(
-                        it.title == "user",
-                        it.body
-                    )
-                )
-            }
+        store.list("chat", 12).reversed().forEach {
+            chat.add(ChatLine(it.title == "user", it.body))
+        }
 
-        loggedIn =
-            prefs.loggedIn &&
+        loggedIn = prefs.loggedIn &&
             prefs.keyFor(prefs.aiProvider).isNotBlank()
 
         inited = true
@@ -100,30 +83,24 @@ object Assistant {
         key: String,
         model: String
     ) {
-
         prefs.owner = name.trim().ifEmpty { "Sir" }
         prefs.aiProvider = provider
-
         prefs.saveKeyFor(provider, key)
-
         prefs.aiModel = model
         prefs.keyModel = model
-
         prefs.loggedIn = true
         loggedIn = true
     }
 
     fun logout() {
-
         emergencyStop(app)
-
         prefs.logout()
-
         loggedIn = false
         screen = "home"
     }
 
-    fun setOrb(s: OrbState) {
+    // Renamed to avoid JVM setter clash with the orb property.
+    fun updateOrb(s: OrbState) {
         main.post {
             orb = s
             orbListeners.forEach { it(s) }
@@ -131,24 +108,17 @@ object Assistant {
     }
 
     private fun pushLevel(l: Float) {
-
         level = l
-
-        levelListeners.forEach {
-            it(l)
-        }
+        levelListeners.forEach { it(l) }
     }
 
     private fun flashError() {
-
-        setOrb(OrbState.ERROR)
+        updateOrb(OrbState.ERROR)
 
         main.postDelayed({
-
             if (orb == OrbState.ERROR) {
-                setOrb(OrbState.IDLE)
+                updateOrb(OrbState.IDLE)
             }
-
         }, 1800)
     }
 
@@ -158,11 +128,9 @@ object Assistant {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    /** Frees microphone from wake word and speech recognizer. */
+    /** Frees the microphone from wake word and speech recognizer. */
     fun quietMic() {
-
         main.removeCallbacks(wakeRunnable)
-
         WakeWord.pause()
         speech.stop()
     }
@@ -173,69 +141,45 @@ object Assistant {
         fromWake: Boolean = false,
         replyWindow: Boolean = false
     ) {
-
         if (!micOk()) {
-
             reply(
                 "Microphone permission chahiye. App kholkar Setup mein allow kijiye.",
                 false
             )
-
             return
         }
 
         main.post {
-
             voice.stop()
             quietMic()
 
             manualBusy = true
             partial = ""
 
-            setOrb(OrbState.LISTENING)
+            updateOrb(OrbState.LISTENING)
 
             speech.start(
-
-                partialCb = {
-                    partial = it
-                },
-
-                levelCb = {
-                    pushLevel(it)
-                },
-
+                partialCb = { partial = it },
+                levelCb = { pushLevel(it) },
                 finalCb = { text ->
-
                     manualBusy = false
                     partial = ""
-
                     process(text)
                 },
-
                 errCb = { code ->
-
                     manualBusy = false
                     partial = ""
-
-                    onListenError(
-                        code,
-                        fromWake,
-                        replyWindow
-                    )
+                    onListenError(code, fromWake, replyWindow)
                 }
             )
         }
     }
 
     fun cancelListening() {
-
         manualBusy = false
         partial = ""
-
         speech.stop()
-
-        setOrb(OrbState.IDLE)
-
+        updateOrb(OrbState.IDLE)
         resumeWake()
     }
 
@@ -244,15 +188,10 @@ object Assistant {
         quiet: Boolean,
         replyWindow: Boolean = false
     ) {
-
         if (replyWindow) {
-
             Commands.setPending(null)
-
-            setOrb(OrbState.IDLE)
-
+            updateOrb(OrbState.IDLE)
             resumeWake(300)
-
             return
         }
 
@@ -261,16 +200,12 @@ object Assistant {
             code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
 
         if (quiet && silent) {
-
-            setOrb(OrbState.IDLE)
-
+            updateOrb(OrbState.IDLE)
             resumeWake(300)
-
             return
         }
 
         when (code) {
-
             -1 -> reply(
                 "Is phone par speech recognition service nahi mili. Google app install/update kijiye.",
                 true
@@ -288,13 +223,8 @@ object Assistant {
             )
 
             else -> {
-
                 flashError()
-
-                reply(
-                    "Mic error ($code). Dobara try kijiye.",
-                    false
-                )
+                reply("Mic error ($code). Dobara try kijiye.", false)
             }
         }
     }
@@ -302,7 +232,6 @@ object Assistant {
     // ---------- Command processing ----------
 
     fun process(raw: String) {
-
         val text = raw.trim()
 
         if (text.isEmpty()) {
@@ -311,42 +240,31 @@ object Assistant {
         }
 
         if (!prefs.loggedIn) {
-
             main.post {
-
                 reply(
                     "Pehle app kholkar apna naam aur AI provider API key se login kijiye.",
                     true
                 )
             }
-
             return
         }
 
         main.post {
-
             chat.add(ChatLine(true, text))
-
             store.add("chat", "user", text)
-
-            setOrb(OrbState.THINKING)
+            updateOrb(OrbState.THINKING)
         }
 
         thread(name = "badshah-cmd") {
-
             val out = try {
-
                 Commands.run(app, text)
-
             } catch (e: Exception) {
-
                 "Kuch gadbad hui: ${e.message}"
             }
 
             val again = Commands.takeReplyWindow()
 
             main.post {
-
                 reply(out, true, again)
             }
         }
@@ -357,68 +275,48 @@ object Assistant {
         speak: Boolean = true,
         thenReplyWindow: Boolean = false
     ) {
-
         if (text.isBlank()) {
-
-            setOrb(OrbState.IDLE)
+            updateOrb(OrbState.IDLE)
             resumeWake()
-
             return
         }
 
         chat.add(ChatLine(false, text))
-
         store.add("chat", "ai", text)
 
         if (speak && prefs.speakReplies) {
-
             quietMic()
-
-            setOrb(OrbState.SPEAKING)
-
+            updateOrb(OrbState.SPEAKING)
             voice.speak(text) {
                 afterSpeech(thenReplyWindow)
             }
-
         } else {
-
             afterSpeech(thenReplyWindow)
         }
     }
 
     private fun afterSpeech(thenReplyWindow: Boolean) {
-
-        setOrb(OrbState.IDLE)
+        updateOrb(OrbState.IDLE)
 
         if (thenReplyWindow) {
-
             main.postDelayed({
                 startReplyWindow()
             }, 2000)
-
         } else {
-
             resumeWake()
         }
     }
 
     private fun inCall(): Boolean {
-
-        val am = app.getSystemService(
-            AudioManager::class.java
-        )
+        val am = app.getSystemService(AudioManager::class.java)
 
         return am.mode == AudioManager.MODE_IN_CALL ||
             am.mode == AudioManager.MODE_RINGTONE ||
             am.mode == AudioManager.MODE_IN_COMMUNICATION
     }
 
-    /**
-     * After a message is read:
-     * wait 2 seconds, then open mic once.
-     */
+    /** After a message is read out: wait 2 seconds, then listen once. */
     private fun startReplyWindow() {
-
         if (
             manualBusy ||
             voice.isSpeaking ||
@@ -426,15 +324,11 @@ object Assistant {
             inCall() ||
             BadshahNotificationListener.lastReply == null
         ) {
-
             resumeWake()
-
             return
         }
 
-        Commands.setPending(
-            Commands.Pending.ComposeReply
-        )
+        Commands.setPending(Commands.Pending.ComposeReply)
 
         listenCommand(
             fromWake = true,
@@ -444,26 +338,18 @@ object Assistant {
 
     // ---------- Queued announcements ----------
 
-    private val queued =
-        java.util.ArrayDeque<Pair<String, Boolean>>()
+    private val queued = java.util.ArrayDeque<Pair<String, Boolean>>()
 
-    private fun enqueue(
-        text: String,
-        listenAfter: Boolean
-    ) {
-
+    private fun enqueue(text: String, listenAfter: Boolean) {
         synchronized(queued) {
-
             if (queued.size >= 5) {
                 queued.pollFirst()
             }
-
             queued.addLast(text to listenAfter)
         }
     }
 
     private fun flushQueued() {
-
         if (
             prefs.silentMode ||
             manualBusy ||
@@ -476,37 +362,26 @@ object Assistant {
         } ?: return
 
         if (next.second) {
-
             announceThenListen(next.first)
-
         } else {
-
             announce(next.first)
         }
     }
 
-    /** Reads a message aloud, pauses 2 seconds, then listens. */
+    /** Reads a new message aloud, pauses 2 seconds, then listens. */
     fun announceThenListen(text: String) {
-
         main.post {
-
-            if (prefs.silentMode || inCall()) {
-                return@post
-            }
+            if (prefs.silentMode || inCall()) return@post
 
             if (manualBusy) {
-
                 enqueue(text, true)
-
                 return@post
             }
 
             quietMic()
-
-            setOrb(OrbState.SPEAKING)
+            updateOrb(OrbState.SPEAKING)
 
             voice.speak(text, queue = true) {
-
                 if (!voice.isSpeaking) {
                     afterSpeech(true)
                 }
@@ -516,93 +391,65 @@ object Assistant {
 
     /** Incoming-call announcement. */
     fun announceCall(text: String) {
-
         main.post {
-
-            if (prefs.silentMode) {
-                return@post
-            }
+            if (prefs.silentMode) return@post
 
             quietMic()
-
-            setOrb(OrbState.SPEAKING)
+            updateOrb(OrbState.SPEAKING)
 
             voice.speak(text) {
-
-                setOrb(OrbState.IDLE)
-
+                updateOrb(OrbState.IDLE)
                 resumeWake()
             }
         }
     }
 
-    /** Spoken announcements: WhatsApp auto-read etc. */
+    /** Spoken announcements (WhatsApp auto-read etc). */
     fun announce(text: String) {
-
         main.post {
-
-            if (prefs.silentMode) {
-                return@post
-            }
+            if (prefs.silentMode) return@post
 
             if (manualBusy) {
-
                 enqueue(text, false)
-
                 return@post
             }
 
-            val am = app.getSystemService(
-                AudioManager::class.java
-            )
+            val am = app.getSystemService(AudioManager::class.java)
 
             if (
                 am.mode == AudioManager.MODE_IN_CALL ||
                 am.mode == AudioManager.MODE_RINGTONE ||
                 am.mode == AudioManager.MODE_IN_COMMUNICATION
-            ) {
-                return@post
-            }
+            ) return@post
 
             quietMic()
-
-            setOrb(OrbState.SPEAKING)
+            updateOrb(OrbState.SPEAKING)
 
             voice.speak(text, queue = true) {
-
                 if (!voice.isSpeaking) {
-
-                    setOrb(OrbState.IDLE)
-
+                    updateOrb(OrbState.IDLE)
                     resumeWake()
                 }
             }
         }
     }
 
-    // ---------- Offline wake word ----------
+    // ---------- Offline wake word ("Hey Badshah") ----------
 
     private val wakeRunnable = Runnable {
-
-        if (!wakeEnabled) {
-            return@Runnable
-        }
+        if (!wakeEnabled) return@Runnable
 
         if (
             manualBusy ||
             voice.isSpeaking ||
             orb == OrbState.THINKING
         ) {
-
             resumeWake(1000)
-
             return@Runnable
         }
 
         if (!WakeWord.isInstalled(app)) {
-
             installWake()
-
             return@Runnable
         }
 
@@ -612,13 +459,11 @@ object Assistant {
     }
 
     private fun installWake() {
-
         if (WakeWord.installing) return
 
         WakeWord.installing = true
 
         thread(name = "wake-install") {
-
             val ok = WakeWord.install(app) {
                 WakeWord.updateStatus(it)
             }
@@ -626,15 +471,10 @@ object Assistant {
             WakeWord.installing = false
 
             main.post {
-
                 if (ok) {
-
                     WakeWord.updateStatus("Wake model ready")
-
                     resumeWake(100)
-
                 } else {
-
                     wakeEnabled = false
 
                     WakeWord.updateStatus(
@@ -646,23 +486,14 @@ object Assistant {
     }
 
     fun resumeWake(delay: Long = 400) {
-
         main.removeCallbacks(wakeRunnable)
 
         if (wakeEnabled) {
-
-            main.postDelayed(
-                wakeRunnable,
-                delay
-            )
+            main.postDelayed(wakeRunnable, delay)
         }
 
         main.removeCallbacks(flushRunnable)
-
-        main.postDelayed(
-            flushRunnable,
-            delay + 300
-        )
+        main.postDelayed(flushRunnable, delay + 300)
     }
 
     private val flushRunnable = Runnable {
@@ -670,33 +501,24 @@ object Assistant {
     }
 
     fun startWake() {
-
         wakeEnabled = true
-
         resumeWake(300)
     }
 
     fun stopWake() {
-
         wakeEnabled = false
-
         main.removeCallbacks(wakeRunnable)
-
         WakeWord.pause()
     }
 
     private fun onWake() {
-
         AssistantService.showOrb()
-
         listenCommand(fromWake = true)
     }
 
     /** Emergency stop: mic, speech, wake word and service all off. */
     fun emergencyStop(ctx: Context) {
-
         stopWake()
-
         speech.stop()
         voice.stop()
 
@@ -704,7 +526,7 @@ object Assistant {
 
         Commands.setPending(null)
 
-        setOrb(OrbState.IDLE)
+        updateOrb(OrbState.IDLE)
 
         AssistantService.stop(ctx)
     }
